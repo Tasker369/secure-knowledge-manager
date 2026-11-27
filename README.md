@@ -20,7 +20,7 @@ Then open `http://localhost:5173` and log in with the admin credentials from `.e
 
 ## Security
 
-See [SECURITY.md](SECURITY.md). In short:
+See [SECURITY.md](SECURITY.md) and [DEPLOYMENT.md](DEPLOYMENT.md). In short:
 
 - `.env` is gitignored; `.env.example` contains placeholders only.
 - All user content lives in `data/` and is gitignored.

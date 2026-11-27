@@ -17,7 +17,7 @@ if ($staged.Count -eq 0) {
     exit 0
 }
 
-$allowed = '^(\.env\.example|\.gitattributes|\.gitignore|\.pre-commit-config\.yaml|README\.md|SECURITY\.md|backend/|frontend/|scripts/|\.github/)'
+$allowed = '^(\.env\.example|\.gitattributes|\.gitignore|\.pre-commit-config\.yaml|README\.md|SECURITY\.md|DEPLOYMENT\.md|backend/|frontend/|scripts/|\.github/)'
 $denied = '(\.env($|\.)|/data/|^data/|/uploads/|^uploads/|/private/|^private/|/notes/|^notes/|\.(db|sqlite|sqlite3|pdf|docx|doc|epub|mobi|pem|key|pfx|p12)$)'
 
 $bad = @()
