@@ -25,10 +25,10 @@ jobs:
       - name: Run tests
         run: python -m pytest backend/tests -q
         env:
-          SECRET_KEY: ci-test-secret-key
-          JWT_SECRET_KEY: ci-test-jwt-secret-key
+          SECRET_KEY: ci-test-secret-key # pragma: allowlist secret
+          JWT_SECRET_KEY: ci-test-jwt-secret-key # pragma: allowlist secret
           ADMIN_USERNAME: admin
-          ADMIN_PASSWORD: ci-test-password
+          ADMIN_PASSWORD: ci-test-password # pragma: allowlist secret
           DATABASE_URL: sqlite:///./data/test.db
 
   frontend:

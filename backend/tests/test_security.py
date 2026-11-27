@@ -14,10 +14,10 @@ from app.security import (
 
 def make_settings() -> Settings:
     return Settings(
-        secret_key="test-secret-key",
-        jwt_secret_key="test-jwt-secret-key",
+        secret_key="test-secret-key",  # pragma: allowlist secret
+        jwt_secret_key="test-jwt-secret-key",  # pragma: allowlist secret
         admin_username="admin",
-        admin_password="test-password",
+        admin_password="test-password",  # pragma: allowlist secret
         database_url="sqlite:///./data/test.db",
         _env_file=None,
     )
