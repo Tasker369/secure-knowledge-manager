@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Table, Text
+from sqlalchemy.orm import Mapped, relationship
+
+from .db import Base
+
+note_tags = Table(
+    "note_tags",
+    Base.metadata,
+    Column("note_id", ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True),
+    Column("tag_id", ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True),
+)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = Column(Integer, primary_key=True)
+    username: Mapped[str] = Column(String(64), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = Column(String(255), nullable=False)
+    created_at: Mapped[datetime] = Column(DateTime(timezone=True), default=_utcnow)
+
+
+class Tag(Base):
+    __tablename__ = "tags"
+
+    id: Mapped[int] = Column(Integer, primary_key=True)
+    name: Mapped[str] = Column(String(64), unique=True, nullable=False, index=True)
+
+    notes: Mapped[list[Note]] = relationship(  # type: ignore[name-defined]
+        "Note", secondary=note_tags, back_populates="tags"
+    )
+
+
+class Note(Base):
+    __tablename__ = "notes"
+
+    id: Mapped[int] = Column(Integer, primary_key=True)
+    title: Mapped[str] = Column(String(200), nullable=False)
+    content: Mapped[str] = Column(Text, nullable=False, default="")
+    file_path: Mapped[str | None] = Column(String(500), nullable=True)
+    created_at: Mapped[datetime] = Column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = Column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    tags: Mapped[list[Tag]] = relationship(
+        "Tag", secondary=note_tags, back_populates="notes"
+    )
