@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
@@ -9,7 +9,7 @@ from ..db import get_db
 from ..models import Note, NoteEmbedding, Tag
 from ..schemas import NoteCreate, NoteOut, NoteSummary, NoteUpdate
 from ..security import get_current_user, verify_csrf
-from ..services import embeddings, storage
+from ..services import audit, embeddings, storage
 
 router = APIRouter(
     prefix="/notes",
@@ -39,15 +39,26 @@ def _note_out(note: Note) -> NoteOut:
 
 
 @router.post("", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
-async def create_note(payload: NoteCreate, db: Session = Depends(get_db)) -> NoteOut:
+async def create_note(
+    payload: NoteCreate, request: Request, db: Session = Depends(get_db)
+) -> NoteOut:
+    settings = get_settings()
     note = Note(title=payload.title.strip(), content=payload.content)
     note.tags = _get_tags(db, payload.tags)
     db.add(note)
     db.flush()
     note.file_path = storage.write_note_file(note.id, note.title, note.content)
+    audit.log_event(
+        db,
+        "note.created",
+        settings,
+        request=request,
+        target_id=note.id,
+        detail={"tag_count": len(note.tags)},
+    )
     db.commit()
     db.refresh(note)
-    await embeddings.index_note(db, note, get_settings())
+    await embeddings.index_note(db, note, settings)
     return _note_out(note)
 
 
@@ -75,7 +86,10 @@ def get_note(note_id: int, db: Session = Depends(get_db)) -> NoteOut:
 
 @router.put("/{note_id}", response_model=NoteOut)
 async def update_note(
-    note_id: int, payload: NoteUpdate, db: Session = Depends(get_db)
+    note_id: int,
+    payload: NoteUpdate,
+    request: Request,
+    db: Session = Depends(get_db),
 ) -> NoteOut:
     note = db.get(Note, note_id)
     if not note:
@@ -89,6 +103,14 @@ async def update_note(
         note.tags = _get_tags(db, payload.tags)
 
     note.file_path = storage.write_note_file(note.id, note.title, note.content)
+    audit.log_event(
+        db,
+        "note.updated",
+        get_settings(),
+        request=request,
+        target_id=note.id,
+        detail={"tag_count": len(note.tags)},
+    )
     db.commit()
     db.refresh(note)
     await embeddings.index_note(db, note, get_settings())
@@ -96,12 +118,17 @@ async def update_note(
 
 
 @router.delete("/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_note(note_id: int, db: Session = Depends(get_db)) -> None:
+def delete_note(
+    note_id: int, request: Request, db: Session = Depends(get_db)
+) -> None:
     note = db.get(Note, note_id)
     if not note:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Note not found")
     storage.delete_note_file(note.file_path)
     db.query(NoteEmbedding).filter(NoteEmbedding.note_id == note_id).delete()
+    audit.log_event(
+        db, "note.deleted", get_settings(), request=request, target_id=note_id
+    )
     db.delete(note)
     db.commit()
 

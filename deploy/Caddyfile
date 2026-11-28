@@ -1,6 +1,8 @@
 # Set PKM_DOMAIN before starting Caddy, for example:
 #   $env:PKM_DOMAIN = "pkm.example.com"
 # Or run: caddy run --config deploy/Caddyfile --envfile .env
+# Also set TRUSTED_PROXIES=127.0.0.1 in the app's .env so X-Forwarded-For is
+# trusted only from this local proxy (used by login rate limiting).
 
 {$PKM_DOMAIN} {
     encode gzip

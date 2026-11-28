@@ -94,6 +94,24 @@ def test_csrf_required_for_writes(client: TestClient) -> None:
     assert response.status_code == 403
 
 
+def test_audit_log_records_events_without_note_content(client: TestClient) -> None:
+    csrf = login(client)
+    created = client.post(
+        "/notes",
+        headers={CSRF_HEADER: csrf},
+        json={"title": "Secret title", "content": "SECRET BODY", "tags": []},
+    )
+    assert created.status_code == 201
+
+    response = client.get("/audit?limit=50")
+    assert response.status_code == 200
+    events = response.json()
+    assert any(event["event"] == "auth.login_success" for event in events)
+    assert any(event["event"] == "note.created" for event in events)
+    assert all("SECRET BODY" not in str(event) for event in events)
+    assert all("Secret title" not in str(event) for event in events)
+
+
 def test_attachment_upload_download_delete(client: TestClient) -> None:
     csrf = login(client)
     headers = {CSRF_HEADER: csrf}

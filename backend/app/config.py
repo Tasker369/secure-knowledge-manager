@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     admin_password: str
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     database_url: str = "sqlite:///./data/pkm.db"
+    # Comma-separated IPs/CIDRs allowed to set X-Forwarded-For. Empty = ignore it.
+    trusted_proxies: str = ""
     access_token_minutes: int = 15
     refresh_token_days: int = 7
     max_upload_mb: int = 10
@@ -34,6 +36,10 @@ class Settings(BaseSettings):
     @property
     def allowed_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def trusted_proxy_list(self) -> list[str]:
+        return [item.strip() for item in self.trusted_proxies.split(",") if item.strip()]
 
     @property
     def cookie_secure(self) -> bool:

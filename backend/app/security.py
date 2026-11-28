@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import ipaddress
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -78,6 +79,40 @@ def get_current_user(request: Request) -> str:
     if not payload or not payload.get("sub"):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
     return str(payload["sub"])
+
+
+def _is_trusted_peer(address: str, trusted: list[str]) -> bool:
+    try:
+        parsed = ipaddress.ip_address(address)
+    except ValueError:
+        return False
+    for item in trusted:
+        try:
+            if parsed in ipaddress.ip_network(item, strict=False):
+                return True
+        except ValueError:
+            if address == item:
+                return True
+    return False
+
+
+def client_ip(request: Request, settings: Settings) -> str:
+    """Resolve the real client IP, trusting X-Forwarded-For only from known proxies.
+
+    Without this check, a client could spoof X-Forwarded-For and bypass the
+    per-IP login rate limiter. Walk the header right-to-left, skipping trusted
+    proxy hops, and return the first untrusted address.
+    """
+    peer = request.client.host if request.client else "unknown"
+    trusted = settings.trusted_proxy_list
+    if not trusted or not _is_trusted_peer(peer, trusted):
+        return peer
+
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    for candidate in reversed([part.strip() for part in forwarded.split(",") if part.strip()]):
+        if not _is_trusted_peer(candidate, trusted):
+            return candidate
+    return peer
 
 
 def verify_csrf(request: Request) -> None:

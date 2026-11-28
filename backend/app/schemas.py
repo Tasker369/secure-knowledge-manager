@@ -53,3 +53,15 @@ class SummaryRequest(BaseModel):
 class SummaryResponse(BaseModel):
     summary: str | None
     detail: str | None = None
+
+
+class AuditLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    event: str
+    username: str | None
+    ip_address: str | None
+    target_id: int | None
+    detail_json: str | None
+    created_at: datetime

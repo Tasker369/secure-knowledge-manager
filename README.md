@@ -16,7 +16,9 @@ A self-hosted, single-user knowledge base with optional AI assistance.
 - Notes with tags, SQLite FTS5 keyword search, optional vector/semantic search
 - Local Markdown exports and attachment uploads under gitignored `data/`
 - Tag filtering and AI search controls in the web UI
+- Security audit log (auth events and note/attachment changes, never note content)
 - Database schema managed by Alembic; upgrades run automatically on startup
+- Backfill command to embed notes saved before AI was enabled
 
 > ⚠️ This repository is public. User notes and secrets must stay local in `data/` and `.env`.
 
@@ -63,6 +65,7 @@ Copy `.env.example` to `.env` and set the secrets locally. Useful optional setti
 | `ACCESS_TOKEN_MINUTES` | `15` | Short-lived access cookie; renewed with the refresh cookie |
 | `REFRESH_TOKEN_DAYS` | `7` | Refresh cookie lifetime; tokens rotate on each use |
 | `REDIS_URL` | empty | Shared login rate limiting across processes |
+| `TRUSTED_PROXIES` | empty | IPs/CIDRs allowed to set `X-Forwarded-For`; use `127.0.0.1` behind the local proxy |
 | `MAX_UPLOAD_MB` | `10` | Attachment size limit |
 | `DATABASE_URL` | SQLite path | Use a `postgresql://…` URL for PostgreSQL |
 | `AI_ENABLED` | `false` | Enables summaries, tag suggestions, and embeddings |
@@ -73,6 +76,15 @@ Schema changes are applied automatically on startup. To run them manually:
 ```bash
 PYTHONPATH=backend alembic -c backend/alembic.ini upgrade head
 ```
+
+To index notes created before you turned AI on:
+
+```bash
+PYTHONPATH=backend python -m app.cli reindex
+```
+
+Full-disk encryption (BitLocker/LUKS/FileVault) is the baseline at-rest protection;
+see [DEPLOYMENT.md](DEPLOYMENT.md). There is no application-level data key by default.
 
 ## Tests
 

@@ -11,10 +11,12 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..db import get_db
 from ..models import RefreshToken, User
+from ..services import audit
 from ..security import (
     ACCESS_COOKIE,
     CSRF_COOKIE,
     REFRESH_COOKIE,
+    client_ip,
     create_access_token,
     get_current_user,
     hash_password,
@@ -30,13 +32,6 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _failed_attempts: dict[str, deque[float]] = defaultdict(deque)
 MAX_ATTEMPTS = 5
 WINDOW_SECONDS = 60
-
-
-def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return request.client.host if request.client else "unknown"
 
 
 def _redis_client(settings):
@@ -150,16 +145,35 @@ def login(
     db: Session = Depends(get_db),
 ) -> dict:
     settings = get_settings()
-    ip = _client_ip(request)
+    ip = client_ip(request, settings)
 
     if _rate_limited(ip, settings):
+        audit.log_event(
+            db,
+            "auth.rate_limited",
+            settings,
+            request=request,
+            username=form.username,
+        )
+        db.commit()
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts")
 
     user = db.query(User).filter(User.username == form.username).first()
     if not user or not verify_password(form.password, user.password_hash):
+        audit.log_event(
+            db,
+            "auth.login_failed",
+            settings,
+            request=request,
+            username=form.username,
+        )
+        db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect username or password")
 
     _clear_rate_limit(ip, settings)
+    audit.log_event(
+        db, "auth.login_success", settings, request=request, username=user.username
+    )
     csrf = _issue_tokens(response, db, user, settings)
     return {"username": user.username, "csrf_token": csrf}
 
@@ -171,9 +185,21 @@ def refresh(
     db: Session = Depends(get_db),
 ) -> dict:
     settings = get_settings()
+
+    def reject(reason: str) -> None:
+        audit.log_event(
+            db,
+            "auth.refresh_failed",
+            settings,
+            request=request,
+            detail={"reason": reason},
+        )
+        db.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+
     raw = request.cookies.get(REFRESH_COOKIE)
     if not raw:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No refresh token")
+        reject("missing")
 
     record = (
         db.query(RefreshToken)
@@ -184,17 +210,20 @@ def refresh(
         .first()
     )
     if not record:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+        reject("invalid")
     expires_at = record.expires_at
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=timezone.utc)
     if expires_at < datetime.now(timezone.utc):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+        reject("expired")
 
     user = db.get(User, record.user_id)
     if not user:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+        reject("unknown_user")
 
+    audit.log_event(
+        db, "auth.refresh_success", settings, request=request, username=user.username
+    )
     record.revoked = True
     db.commit()
     csrf = _issue_tokens(response, db, user, settings)
@@ -218,6 +247,15 @@ def logout(
         if record:
             record.revoked = True
             db.commit()
+
+    audit.log_event(
+        db,
+        "auth.logout",
+        settings,
+        request=request,
+        username=settings.admin_username,
+    )
+    db.commit()
 
     for cookie in (ACCESS_COOKIE, REFRESH_COOKIE, CSRF_COOKIE):
         response.delete_cookie(cookie, path="/")

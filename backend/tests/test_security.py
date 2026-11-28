@@ -2,9 +2,11 @@ from datetime import timedelta
 
 import pytest
 from jose import jwt
+from starlette.requests import Request
 
 from app.config import Settings
 from app.security import (
+    client_ip,
     csrf_tokens_match,
     create_access_token,
     decode_access_token,
@@ -71,6 +73,43 @@ def test_refresh_tokens_are_hashed() -> None:
     assert digest == hash_refresh_token(token, settings)
     assert digest != hash_refresh_token(new_refresh_token(), settings)
     assert token not in digest
+
+
+def make_request(client_host: str, forwarded: str | None = None) -> Request:
+    headers: list[tuple[bytes, bytes]] = []
+    if forwarded is not None:
+        headers.append((b"x-forwarded-for", forwarded.encode()))
+    return Request(
+        {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/",
+            "raw_path": b"/",
+            "query_string": b"",
+            "headers": headers,
+            "client": (client_host, 12345),
+            "server": ("testserver", 80),
+        }
+    )
+
+
+def test_client_ip_ignores_spoofed_forwarded_header() -> None:
+    settings = make_settings()  # no trusted proxies configured
+    request = make_request("203.0.113.9", "1.2.3.4")
+    assert client_ip(request, settings) == "203.0.113.9"
+
+
+def test_client_ip_uses_trusted_proxy_chain() -> None:
+    settings = make_settings()
+    monkeypatch_settings(settings, "127.0.0.1,10.0.0.0/8")
+    request = make_request("127.0.0.1", "10.0.0.5, 198.51.100.7, 127.0.0.1")
+    assert client_ip(request, settings) == "198.51.100.7"
+
+
+def monkeypatch_settings(settings: Settings, proxies: str) -> None:
+    object.__setattr__(settings, "trusted_proxies", proxies)
 
 
 def test_vector_helpers() -> None:

@@ -89,3 +89,19 @@ class NoteEmbedding(Base):
     updated_at: Mapped[datetime] = Column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
+
+
+class AuditLog(Base):
+    """Security-relevant events. Never stores note content."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = Column(Integer, primary_key=True)
+    event: Mapped[str] = Column(String(64), nullable=False, index=True)
+    username: Mapped[str | None] = Column(String(64), nullable=True)
+    ip_address: Mapped[str | None] = Column(String(64), nullable=True)
+    target_id: Mapped[int | None] = Column(Integer, nullable=True)
+    detail_json: Mapped[str | None] = Column(Text, nullable=True)
+    created_at: Mapped[datetime] = Column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
