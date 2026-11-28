@@ -3,28 +3,18 @@
 ## Running the app remotely
 
 The FastAPI process serves both the API and the built frontend (`frontend/dist`).
-Build the frontend, then run uvicorn from the repository root:
 
-```powershell
-cd frontend
-npm ci
-npm run build
-cd ..
-$env:PYTHONPATH = "backend"
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+- Windows: `./scripts/serve-prod.ps1`
+- Linux/macOS: `bash scripts/serve-prod.sh`
 
-Terminate HTTPS at a reverse proxy. Example Caddyfile:
+Both scripts build the frontend and run uvicorn on `127.0.0.1:8000` with a
+**single worker**. Keep one worker: login rate limiting is in-memory and is not
+shared across processes.
 
-```caddyfile
-pkm.example.com {
-    encode gzip
-    reverse_proxy 127.0.0.1:8000
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-    }
-}
-```
+Terminate HTTPS at a reverse proxy. Ready-to-edit templates:
+
+- `deploy/Caddyfile` — uses `{$PKM_DOMAIN}`; set it in the environment or an envfile.
+- `deploy/nginx.conf` — replace the domain and certificate paths.
 
 Set `ALLOWED_ORIGINS=https://pkm.example.com` in `.env`. The backend then
 issues `Secure` cookies automatically. Do not expose port 8000 directly.
@@ -39,7 +29,8 @@ issues `Secure` cookies automatically. Do not expose port 8000 directly.
    - require CODEOWNERS review
    - dismiss stale approvals, block force pushes and deletions
 3. CODEOWNERS is set to `@Tasker369`; update it if repository ownership changes.
-4. Never disable the staged-file audit: `./scripts/audit-staged.ps1`.
+4. Require code-owner review only after adding a second reviewer — GitHub does not count an author's self-approval, so a sole maintainer would be blocked.
+5. Never disable the staged-file audit: `./scripts/audit-staged.ps1`.
 
 ## Backups and rotation
 
