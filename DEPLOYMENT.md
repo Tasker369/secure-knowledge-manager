@@ -38,7 +38,7 @@ issues `Secure` cookies automatically. Do not expose port 8000 directly.
    - require status checks (`backend`, `frontend`, `secret-scan`) to pass
    - require CODEOWNERS review
    - dismiss stale approvals, block force pushes and deletions
-3. Replace `@your-github-username` in `.github/CODEOWNERS`.
+3. CODEOWNERS is set to `@Tasker369`; update it if repository ownership changes.
 4. Never disable the staged-file audit: `./scripts/audit-staged.ps1`.
 
 ## Backups and rotation
