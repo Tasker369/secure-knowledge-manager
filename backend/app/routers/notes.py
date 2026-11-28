@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from ..config import get_settings
 from ..db import get_db
-from ..models import Note, Tag
+from ..models import Note, NoteEmbedding, Tag
 from ..schemas import NoteCreate, NoteOut, NoteSummary, NoteUpdate
 from ..security import get_current_user, verify_csrf
-from ..services import storage
+from ..services import embeddings, storage
 
 router = APIRouter(
     prefix="/notes",
@@ -38,7 +39,7 @@ def _note_out(note: Note) -> NoteOut:
 
 
 @router.post("", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
-def create_note(payload: NoteCreate, db: Session = Depends(get_db)) -> NoteOut:
+async def create_note(payload: NoteCreate, db: Session = Depends(get_db)) -> NoteOut:
     note = Note(title=payload.title.strip(), content=payload.content)
     note.tags = _get_tags(db, payload.tags)
     db.add(note)
@@ -46,6 +47,7 @@ def create_note(payload: NoteCreate, db: Session = Depends(get_db)) -> NoteOut:
     note.file_path = storage.write_note_file(note.id, note.title, note.content)
     db.commit()
     db.refresh(note)
+    await embeddings.index_note(db, note, get_settings())
     return _note_out(note)
 
 
@@ -72,7 +74,7 @@ def get_note(note_id: int, db: Session = Depends(get_db)) -> NoteOut:
 
 
 @router.put("/{note_id}", response_model=NoteOut)
-def update_note(
+async def update_note(
     note_id: int, payload: NoteUpdate, db: Session = Depends(get_db)
 ) -> NoteOut:
     note = db.get(Note, note_id)
@@ -89,6 +91,7 @@ def update_note(
     note.file_path = storage.write_note_file(note.id, note.title, note.content)
     db.commit()
     db.refresh(note)
+    await embeddings.index_note(db, note, get_settings())
     return _note_out(note)
 
 
@@ -98,6 +101,7 @@ def delete_note(note_id: int, db: Session = Depends(get_db)) -> None:
     if not note:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Note not found")
     storage.delete_note_file(note.file_path)
+    db.query(NoteEmbedding).filter(NoteEmbedding.note_id == note_id).delete()
     db.delete(note)
     db.commit()
 

@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import pytest
 from jose import jwt
 
 from app.config import Settings
@@ -8,8 +9,11 @@ from app.security import (
     create_access_token,
     decode_access_token,
     hash_password,
+    hash_refresh_token,
+    new_refresh_token,
     verify_password,
 )
+from app.services.embeddings import cosine_similarity, decode_vector
 
 
 def make_settings() -> Settings:
@@ -51,3 +55,27 @@ def test_csrf_double_submit() -> None:
     assert csrf_tokens_match("abc123", "abc123")
     assert not csrf_tokens_match("abc123", "abc124")
     assert not csrf_tokens_match(None, "abc123")
+
+
+def test_access_token_uses_configured_lifetime() -> None:
+    settings = make_settings()
+    payload = decode_access_token(create_access_token("alice", settings), settings)
+    assert payload is not None
+    assert payload["exp"] - payload["iat"] == settings.access_token_minutes * 60
+
+
+def test_refresh_tokens_are_hashed() -> None:
+    settings = make_settings()
+    token = new_refresh_token()
+    digest = hash_refresh_token(token, settings)
+    assert digest == hash_refresh_token(token, settings)
+    assert digest != hash_refresh_token(new_refresh_token(), settings)
+    assert token not in digest
+
+
+def test_vector_helpers() -> None:
+    assert cosine_similarity([1.0, 0.0], [1.0, 0.0]) == pytest.approx(1.0)
+    assert cosine_similarity([1.0, 0.0], [0.0, 1.0]) == pytest.approx(0.0)
+    assert cosine_similarity([], [1.0]) == 0.0
+    assert decode_vector("[0.1, 0.2]") == [0.1, 0.2]
+    assert decode_vector("not json") == []

@@ -1,4 +1,5 @@
 let csrfToken: string | null = null
+let refreshing: Promise<boolean> | null = null
 
 function readCsrfCookie(): string | null {
   const match = document.cookie.match(/(?:^|;\s*)pkm_csrf=([^;]+)/)
@@ -15,21 +16,67 @@ export class ApiError extends Error {
   }
 }
 
+async function refreshSession(): Promise<boolean> {
+  if (!refreshing) {
+    refreshing = (async () => {
+      const token = csrfToken ?? readCsrfCookie()
+      const headers: Record<string, string> = {}
+      if (token) headers['X-CSRF-Token'] = token
+      const response = await fetch('/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+      })
+      if (!response.ok) return false
+      const data = await response.json()
+      csrfToken = data.csrf_token ?? readCsrfCookie()
+      return true
+    })().finally(() => {
+      refreshing = null
+    })
+  }
+  return refreshing
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
   const method = options.method ?? 'GET'
-  const headers = new Headers(options.headers)
-  if (options.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json')
-  }
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
-    const token = csrfToken ?? readCsrfCookie()
-    if (token) headers.set('X-CSRF-Token', token)
+  const buildHeaders = () => {
+    const headers = new Headers(options.headers)
+    if (
+      options.body &&
+      !(options.body instanceof FormData) &&
+      !headers.has('Content-Type')
+    ) {
+      headers.set('Content-Type', 'application/json')
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
+      const token = csrfToken ?? readCsrfCookie()
+      if (token) headers.set('X-CSRF-Token', token)
+    }
+    return headers
   }
 
-  const response = await fetch(path, { ...options, headers, credentials: 'include' })
+  let response = await fetch(path, {
+    ...options,
+    headers: buildHeaders(),
+    credentials: 'include',
+  })
+
+  if (
+    response.status === 401 &&
+    path !== '/auth/login' &&
+    path !== '/auth/refresh' &&
+    (await refreshSession())
+  ) {
+    response = await fetch(path, {
+      ...options,
+      headers: buildHeaders(),
+      credentials: 'include',
+    })
+  }
 
   if (response.status === 401) {
     throw new ApiError('Your session has expired. Please log in again.', 401)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -14,10 +15,10 @@ from .config import Settings, get_settings
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 
 ACCESS_COOKIE = "pkm_access"
+REFRESH_COOKIE = "pkm_refresh"
 CSRF_COOKIE = "pkm_csrf"
 CSRF_HEADER = "X-CSRF-Token"
 ALGORITHM = "HS256"
-ACCESS_TOKEN_MINUTES = 60 * 8
 
 
 def hash_password(password: str) -> str:
@@ -34,7 +35,7 @@ def create_access_token(
     expires_delta: timedelta | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
-    expire = now + (expires_delta or timedelta(minutes=ACCESS_TOKEN_MINUTES))
+    expire = now + (expires_delta or timedelta(minutes=settings.access_token_minutes))
     payload: dict[str, Any] = {"sub": subject, "iat": now, "exp": expire}
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=ALGORITHM)
 
@@ -44,6 +45,18 @@ def decode_access_token(token: str, settings: Settings) -> dict[str, Any] | None
         return jwt.decode(token, settings.jwt_secret_key, algorithms=[ALGORITHM])
     except JWTError:
         return None
+
+
+def new_refresh_token() -> str:
+    return secrets.token_urlsafe(48)
+
+
+def hash_refresh_token(raw_token: str, settings: Settings) -> str:
+    digest = hashlib.sha256()
+    digest.update(settings.secret_key.encode("utf-8"))
+    digest.update(b":")
+    digest.update(raw_token.encode("utf-8"))
+    return digest.hexdigest()
 
 
 def new_csrf_token() -> str:

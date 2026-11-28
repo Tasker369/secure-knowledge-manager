@@ -8,12 +8,20 @@ interface Props {
   onDeleted: (id: number) => void
 }
 
+interface Attachment {
+  filename: string
+  size: number
+}
+
 export function NoteEditor({ note, onSaved, onDeleted }: Props) {
   const [title, setTitle] = useState('')
   const [content, setContent] = useState('')
   const [tagText, setTagText] = useState('')
   const [message, setMessage] = useState('')
   const [aiOutput, setAiOutput] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [attachmentMessage, setAttachmentMessage] = useState('')
 
   useEffect(() => {
     setTitle(note?.title ?? '')
@@ -21,6 +29,8 @@ export function NoteEditor({ note, onSaved, onDeleted }: Props) {
     setTagText(note?.tags.map((t) => t.name).join(', ') ?? '')
     setMessage('')
     setAiOutput('')
+    setAttachments([])
+    setAttachmentMessage('')
   }, [note])
 
   if (!note) {
@@ -80,6 +90,35 @@ export function NoteEditor({ note, onSaved, onDeleted }: Props) {
     }
   }
 
+  async function uploadAttachment() {
+    if (!file) return
+    const form = new FormData()
+    form.append('file', file)
+    try {
+      const result = await apiFetch<Attachment>('/attachments', {
+        method: 'POST',
+        body: form,
+      })
+      setAttachments((current) => [...current, result])
+      setFile(null)
+      setAttachmentMessage(`Uploaded ${result.filename}`)
+    } catch (error) {
+      setAttachmentMessage(error instanceof Error ? error.message : 'Upload failed')
+    }
+  }
+
+  async function removeAttachment(filename: string) {
+    try {
+      await apiFetch(`/attachments/${encodeURIComponent(filename)}`, {
+        method: 'DELETE',
+      })
+      setAttachments((current) => current.filter((item) => item.filename !== filename))
+      setAttachmentMessage(`Removed ${filename}`)
+    } catch (error) {
+      setAttachmentMessage(error instanceof Error ? error.message : 'Delete failed')
+    }
+  }
+
   return (
     <section className="editor">
       <div className="editor-toolbar">
@@ -112,6 +151,32 @@ export function NoteEditor({ note, onSaved, onDeleted }: Props) {
         onChange={(e) => setContent(e.target.value)}
         placeholder="Write your note in Markdown…"
       />
+
+      <div className="attachments">
+        <input
+          type="file"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+        />
+        <button onClick={() => void uploadAttachment()} disabled={!file}>
+          Attach
+        </button>
+        {attachments.map((item) => (
+          <span className="attachment" key={item.filename}>
+            <a href={`/attachments/${encodeURIComponent(item.filename)}`} download={item.filename}>
+              {item.filename}
+            </a>
+            <span className="muted"> {Math.ceil(item.size / 1024)} KB</span>
+            <button
+              className="danger attachment-remove"
+              onClick={() => void removeAttachment(item.filename)}
+              title="Delete attachment"
+            >
+              ×
+            </button>
+          </span>
+        ))}
+        {attachmentMessage && <span className="muted">{attachmentMessage}</span>}
+      </div>
 
       <footer className="editor-footer">
         <span className="muted">{message}</span>

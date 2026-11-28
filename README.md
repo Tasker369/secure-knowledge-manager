@@ -4,10 +4,19 @@
 
 A self-hosted, single-user knowledge base with optional AI assistance.
 
-- **Backend:** Python + FastAPI, SQLAlchemy, SQLite, JWT auth
+- **Backend:** Python + FastAPI, SQLAlchemy, SQLite/PostgreSQL, Alembic migrations, JWT auth
 - **Frontend:** Node.js + Vite + React + TypeScript
 - **Automation:** PowerShell bootstrap / run / backup / staged-file audit
-- **AI:** Optional summaries and auto-tagging via an API key stored in `.env`; disabled by default
+- **AI:** Optional summaries, auto-tagging, and semantic search via an API key in `.env`; disabled by default
+
+## Features
+
+- Admin login with argon2 hashing, JWT access cookies, and rotating refresh tokens
+- CSRF double-submit protection and per-IP login rate limiting (optional Redis backend)
+- Notes with tags, SQLite FTS5 keyword search, optional vector/semantic search
+- Local Markdown exports and attachment uploads under gitignored `data/`
+- Tag filtering and AI search controls in the web UI
+- Database schema managed by Alembic; upgrades run automatically on startup
 
 > ⚠️ This repository is public. User notes and secrets must stay local in `data/` and `.env`.
 
@@ -43,6 +52,33 @@ In two terminals:
 ```bash
 PYTHONPATH=backend python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 cd frontend && npm run dev
+```
+
+## Configuration
+
+Copy `.env.example` to `.env` and set the secrets locally. Useful optional settings:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ACCESS_TOKEN_MINUTES` | `15` | Short-lived access cookie; renewed with the refresh cookie |
+| `REFRESH_TOKEN_DAYS` | `7` | Refresh cookie lifetime; tokens rotate on each use |
+| `REDIS_URL` | empty | Shared login rate limiting across processes |
+| `MAX_UPLOAD_MB` | `10` | Attachment size limit |
+| `DATABASE_URL` | SQLite path | Use a `postgresql://…` URL for PostgreSQL |
+| `AI_ENABLED` | `false` | Enables summaries, tag suggestions, and embeddings |
+| `OPENAI_EMBEDDING_MODEL` | `text-embedding-3-small` | Model used for semantic search |
+
+Schema changes are applied automatically on startup. To run them manually:
+
+```bash
+PYTHONPATH=backend alembic -c backend/alembic.ini upgrade head
+```
+
+## Tests
+
+```bash
+PYTHONPATH=backend python -m pytest backend/tests -q
+cd frontend && npm ci && npm run build
 ```
 
 ## Security requirements (enforced)

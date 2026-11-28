@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -9,19 +10,23 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..models import User
+from ..models import RefreshToken, User
 from ..security import (
     ACCESS_COOKIE,
     CSRF_COOKIE,
+    REFRESH_COOKIE,
     create_access_token,
     get_current_user,
     hash_password,
+    hash_refresh_token,
     new_csrf_token,
+    new_refresh_token,
+    verify_csrf,
     verify_password,
 )
+
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-# Very small in-process brute-force guard. For multi-instance deployments use Redis.
 _failed_attempts: dict[str, deque[float]] = defaultdict(deque)
 MAX_ATTEMPTS = 5
 WINDOW_SECONDS = 60
@@ -32,6 +37,51 @@ def _client_ip(request: Request) -> str:
     if forwarded:
         return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "unknown"
+
+
+def _redis_client(settings):
+    if not settings.redis_url:
+        return None
+    try:
+        import redis
+    except ImportError:
+        return None
+    try:
+        return redis.from_url(settings.redis_url)
+    except Exception:
+        return None
+
+
+def _rate_limited(ip: str, settings) -> bool:
+    client = _redis_client(settings)
+    if client is not None:
+        key = f"pkm:login:{ip}"
+        try:
+            count = client.incr(key)
+            if count == 1:
+                client.expire(key, WINDOW_SECONDS)
+            return count > MAX_ATTEMPTS
+        except Exception:
+            pass  # fall back to in-process guard
+
+    attempts = _failed_attempts[ip]
+    now = time.monotonic()
+    while attempts and now - attempts[0] > WINDOW_SECONDS:
+        attempts.popleft()
+    if len(attempts) >= MAX_ATTEMPTS:
+        return True
+    attempts.append(now)
+    return False
+
+
+def _clear_rate_limit(ip: str, settings) -> None:
+    client = _redis_client(settings)
+    if client is not None:
+        try:
+            client.delete(f"pkm:login:{ip}")
+        except Exception:
+            pass
+    _failed_attempts.pop(ip, None)
 
 
 def ensure_admin(db: Session) -> None:
@@ -47,6 +97,51 @@ def ensure_admin(db: Session) -> None:
     db.commit()
 
 
+def _issue_tokens(
+    response: Response, db: Session, user: User, settings
+) -> str:
+    access_token = create_access_token(user.username, settings)
+    refresh_raw = new_refresh_token()
+    record = RefreshToken(
+        user_id=user.id,
+        token_hash=hash_refresh_token(refresh_raw, settings),
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(days=settings.refresh_token_days),
+    )
+    db.add(record)
+    db.commit()
+
+    csrf = new_csrf_token()
+    response.set_cookie(
+        ACCESS_COOKIE,
+        access_token,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.access_token_minutes * 60,
+        path="/",
+    )
+    response.set_cookie(
+        REFRESH_COOKIE,
+        refresh_raw,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.refresh_token_days * 86400,
+        path="/",
+    )
+    response.set_cookie(
+        CSRF_COOKIE,
+        csrf,
+        httponly=False,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        max_age=settings.refresh_token_days * 86400,
+        path="/",
+    )
+    return csrf
+
+
 @router.post("/login")
 def login(
     request: Request,
@@ -56,48 +151,76 @@ def login(
 ) -> dict:
     settings = get_settings()
     ip = _client_ip(request)
-    now = time.monotonic()
 
-    attempts = _failed_attempts[ip]
-    while attempts and now - attempts[0] > WINDOW_SECONDS:
-        attempts.popleft()
-    if len(attempts) >= MAX_ATTEMPTS:
+    if _rate_limited(ip, settings):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many login attempts")
 
     user = db.query(User).filter(User.username == form.username).first()
     if not user or not verify_password(form.password, user.password_hash):
-        attempts.append(now)
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect username or password")
 
-    attempts.clear()
-    token = create_access_token(user.username, settings)
-    csrf = new_csrf_token()
-
-    response.set_cookie(
-        ACCESS_COOKIE,
-        token,
-        httponly=True,
-        secure=settings.cookie_secure,
-        samesite="lax",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
-    response.set_cookie(
-        CSRF_COOKIE,
-        csrf,
-        httponly=False,
-        secure=settings.cookie_secure,
-        samesite="lax",
-        max_age=8 * 60 * 60,
-        path="/",
-    )
+    _clear_rate_limit(ip, settings)
+    csrf = _issue_tokens(response, db, user, settings)
     return {"username": user.username, "csrf_token": csrf}
 
 
-@router.post("/logout")
-def logout(response: Response) -> dict:
-    response.delete_cookie(ACCESS_COOKIE, path="/")
-    response.delete_cookie(CSRF_COOKIE, path="/")
+@router.post("/refresh", dependencies=[Depends(verify_csrf)])
+def refresh(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict:
+    settings = get_settings()
+    raw = request.cookies.get(REFRESH_COOKIE)
+    if not raw:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No refresh token")
+
+    record = (
+        db.query(RefreshToken)
+        .filter(
+            RefreshToken.token_hash == hash_refresh_token(raw, settings),
+            RefreshToken.revoked.is_(False),
+        )
+        .first()
+    )
+    if not record:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+    expires_at = record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired refresh token")
+
+    user = db.get(User, record.user_id)
+    if not user:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+
+    record.revoked = True
+    db.commit()
+    csrf = _issue_tokens(response, db, user, settings)
+    return {"username": user.username, "csrf_token": csrf}
+
+
+@router.post("/logout", dependencies=[Depends(verify_csrf)])
+def logout(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict:
+    settings = get_settings()
+    raw = request.cookies.get(REFRESH_COOKIE)
+    if raw:
+        record = (
+            db.query(RefreshToken)
+            .filter(RefreshToken.token_hash == hash_refresh_token(raw, settings))
+            .first()
+        )
+        if record:
+            record.revoked = True
+            db.commit()
+
+    for cookie in (ACCESS_COOKIE, REFRESH_COOKIE, CSRF_COOKIE):
+        response.delete_cookie(cookie, path="/")
     return {"ok": True}
 
 

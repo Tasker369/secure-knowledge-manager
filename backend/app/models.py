@@ -2,7 +2,16 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Table, Text
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    Text,
+)
 from sqlalchemy.orm import Mapped, relationship
 
 from .db import Base
@@ -53,4 +62,30 @@ class Note(Base):
 
     tags: Mapped[list[Tag]] = relationship(
         "Tag", secondary=note_tags, back_populates="notes"
+    )
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[int] = Column(Integer, primary_key=True)
+    user_id: Mapped[int] = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    token_hash: Mapped[str] = Column(String(64), unique=True, nullable=False, index=True)
+    expires_at: Mapped[datetime] = Column(DateTime(timezone=True), nullable=False)
+    revoked: Mapped[bool] = Column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = Column(DateTime(timezone=True), default=_utcnow)
+
+
+class NoteEmbedding(Base):
+    __tablename__ = "note_embeddings"
+
+    note_id: Mapped[int] = Column(
+        Integer, ForeignKey("notes.id", ondelete="CASCADE"), primary_key=True
+    )
+    vector_json: Mapped[str] = Column(Text, nullable=False)
+    model: Mapped[str] = Column(String(100), nullable=False)
+    updated_at: Mapped[datetime] = Column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )

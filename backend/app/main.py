@@ -3,24 +3,33 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from alembic import command
+from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from .config import get_settings
-from .db import Base, SessionLocal, engine, ensure_data_dirs, init_fts
-from .routers import ai, auth, notes, search
+from .db import SessionLocal, engine, ensure_data_dirs, init_fts
+from .routers import ai, attachments, auth, notes, search
 from . import models  # noqa: F401  registers tables
 
 settings = get_settings()
-FRONTEND_DIST = Path("frontend/dist")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+
+
+def run_migrations() -> None:
+    config = Config(str(PROJECT_ROOT / "backend" / "alembic.ini"))
+    config.set_main_option("script_location", str(PROJECT_ROOT / "backend" / "alembic"))
+    command.upgrade(config, "head")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     ensure_data_dirs()
-    Base.metadata.create_all(bind=engine)
+    run_migrations()
     init_fts()
     db: Session = SessionLocal()
     try:
@@ -66,6 +75,7 @@ app.include_router(auth.router)
 app.include_router(notes.router)
 app.include_router(search.router)
 app.include_router(ai.router)
+app.include_router(attachments.router)
 
 
 @app.get("/api/health", tags=["system"])

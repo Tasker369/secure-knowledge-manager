@@ -19,8 +19,11 @@ button {
   font-size: 14px;
 }
 button:hover { background: #1d4ed8; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
 button.danger { background: #b91c1c; }
 button.danger:hover { background: #991b1b; }
+button.active-filter { background: #7c3aed; }
+button.active-filter:hover { background: #6d28d9; }
 
 input, textarea {
   font: inherit;
@@ -55,12 +58,14 @@ input, textarea {
 .topbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   padding: 10px 16px;
   background: white;
   border-bottom: 1px solid #e2e8f0;
 }
-.topbar .search { width: 320px; }
+.topbar .search { width: 280px; }
+.topbar .tag-filter { width: 180px; }
 .spacer { flex: 1; }
 
 .error-banner {
@@ -120,3 +125,22 @@ input, textarea {
   max-height: 160px;
   overflow: auto;
 }
+
+.attachments {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #e2e8f0;
+}
+.attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #f1f5f9;
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.attachment a { color: #1d4ed8; }
+.attachment-remove { padding: 0 6px; line-height: 1.4; }

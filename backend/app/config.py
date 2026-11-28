@@ -22,9 +22,14 @@ class Settings(BaseSettings):
     admin_password: str
     allowed_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     database_url: str = "sqlite:///./data/pkm.db"
+    access_token_minutes: int = 15
+    refresh_token_days: int = 7
+    max_upload_mb: int = 10
+    redis_url: str | None = None
     ai_enabled: bool = False
     openai_api_key: str | None = None
     openai_model: str = "gpt-4o-mini"
+    openai_embedding_model: str = "text-embedding-3-small"
 
     @property
     def allowed_origins_list(self) -> list[str]:
